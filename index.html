@@ -75,6 +75,7 @@ let minWrongCount = 3;
 let busy = false;
 let pendingReviews = null;
 let pendingAdds = null;
+let supportsBatchUpdate = false;
 
 function escapeHtml(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({
@@ -108,7 +109,7 @@ function refreshControls() {
 async function request(data) {
   const response = data
     ? await fetch(API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(data) })
-    : await fetch(API_URL + "?action=load&t=" + Date.now(), { cache: "no-store" });
+    : await fetch(API_URL + "?action=load&protocol=2&t=" + Date.now(), { cache: "no-store" });
   if (!response.ok) throw new Error("구글시트 연결에 실패했어요. 잠시 후 다시 시도해 주세요.");
   let result;
   try { result = await response.json(); }
@@ -119,12 +120,26 @@ async function request(data) {
 
 async function readSentences() {
   const data = await request();
+  const isBatchServer = !Array.isArray(data) && data && data.status === "loaded" && data.capabilities && data.capabilities.batchUpdate === true;
+  sentences = normalizeSentences(isBatchServer ? data.sentences : data);
+  supportsBatchUpdate = Boolean(isBatchServer);
+  updateStats();
+}
+
+function normalizeSentences(data) {
   if (!Array.isArray(data)) throw new Error("문장 목록을 불러오지 못했어요.");
   if (data.some(item => !Object.prototype.hasOwnProperty.call(item, "wrongCount") || typeof item.lastResultId !== "string")) {
     throw new Error("구글시트의 새 코드를 저장한 뒤, 배포 관리에서 새 버전을 적용해 주세요.");
   }
-  sentences = data.map(item => ({ ...item, group: Number(item.group), wrongCount: Number(item.wrongCount) }));
-  updateStats();
+  return data.map(item => ({ ...item, group: Number(item.group), wrongCount: Number(item.wrongCount) }));
+}
+
+function checkSavedReview(saved, review) {
+  if (!saved || saved.status !== "updated" || String(saved.id) !== String(review.data.id)
+      || !Number.isSafeInteger(saved.wrongCount) || saved.wrongCount < 0
+      || saved.lastResultId !== review.data.resultId || !Number.isInteger(saved.group) || saved.group < 1 || saved.group > 6) {
+    throw new Error("학습 결과 저장을 확인하지 못했어요. 저장 다시 시도를 눌러 주세요.");
+  }
 }
 
 async function loadData() {
@@ -292,16 +307,41 @@ async function finishBatch() {
   }
   busy = true;
   refreshControls();
+  let nextSentences;
   try {
-    for (let i = 0; i < pendingReviews.length; i++) {
-      const review = pendingReviews[i];
-      if (review.saved) continue;
-      message(`학습 결과 저장 중... ${i + 1}/${pendingReviews.length}`);
-      const saved = await request(review.data);
-      if (!saved || saved.status !== "updated" || String(saved.id) !== String(review.data.id) || !Number.isSafeInteger(saved.wrongCount)) {
-        throw new Error("오답 횟수 저장을 확인하지 못했어요. 구글시트의 새 코드가 배포되었는지 확인해 주세요.");
+    if (supportsBatchUpdate) {
+      message(`${pendingReviews.length}문장의 학습 결과를 저장하는 중...`);
+      const response = await request({ action: "updateBatch", reviews: pendingReviews.map(review => review.data) });
+      if (!response || response.status !== "batchUpdated" || !Array.isArray(response.results) || response.results.length !== pendingReviews.length) {
+        throw new Error("세트 저장을 확인하지 못했어요. 구글시트의 새 코드가 배포되었는지 확인해 주세요.");
       }
-      review.saved = true;
+      pendingReviews.forEach((review, i) => checkSavedReview(response.results[i], review));
+      nextSentences = normalizeSentences(response.sentences);
+      // 다음 세트에는 저장이 확인된 최신 목록만 사용합니다.
+      const returned = new Map(nextSentences.map(item => [String(item.id), item]));
+      pendingReviews.forEach((review, i) => {
+        const item = returned.get(String(review.data.id));
+        const saved = response.results[i];
+        if (!item || item.lastResultId !== saved.lastResultId || item.wrongCount !== saved.wrongCount || item.group !== saved.group) {
+          throw new Error("저장된 문장 목록을 확인하지 못했어요. 저장 다시 시도를 눌러 주세요.");
+        }
+      });
+    } else {
+      // 구글시트 코드 교체 전에도 기존 저장 방식으로 계속 사용할 수 있습니다.
+      for (let i = 0; i < pendingReviews.length; i++) {
+        const review = pendingReviews[i];
+        if (review.saved) continue;
+        message(`학습 결과 저장 중... ${i + 1}/${pendingReviews.length}`);
+        const saved = await request(review.data);
+        checkSavedReview(saved, review);
+        review.response = saved;
+        review.saved = true;
+      }
+      const savedById = new Map(pendingReviews.map(review => [String(review.data.id), review.response]));
+      nextSentences = sentences.map(item => {
+        const saved = savedById.get(String(item.id));
+        return saved ? { ...item, group: saved.group, wrongCount: saved.wrongCount, lastResultId: saved.lastResultId } : item;
+      });
     }
   } catch (error) {
     message(error.message + " 저장 다시 시도를 누르면 같은 결과를 이어서 저장해요.", true);
@@ -315,15 +355,12 @@ async function finishBatch() {
   }
 
   pendingReviews = null;
-  // 저장 후 목록 갱신에 실패해도 이미 저장한 결과를 다시 보내지 않습니다.
-  document.getElementById("app").textContent = "결과를 저장했어요. 다음 문장을 불러오는 중...";
   try {
-    await readSentences();
+    // 저장 응답을 활용하므로 다음 세트를 위해 별도로 다시 연결하지 않습니다.
+    sentences = nextSentences;
+    updateStats();
     startBatch();
     message("학습 결과와 오답 횟수를 저장했어요.");
-  } catch (error) {
-    message("결과는 저장했어요. " + error.message, true);
-    document.getElementById("app").innerHTML = '<button id="reloadButton" onclick="loadData()">다음 문장 불러오기</button>';
   } finally {
     busy = false;
     refreshControls();
