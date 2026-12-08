@@ -255,7 +255,7 @@ function startBatch() {
 function renderQuestions() {
   currentView = "questions";
   let html = studyMode === "wrong"
-    ? `<h2>${wrongFilterLabel()} 학습</h2><p class="small">모든 그룹 · 해당 문장 ${getWrongSentences().length}개 중 ${batch.length}문장</p>`
+    ? `<h2>선택 문장 학습</h2><p class="small">모든 그룹 · 해당 문장 ${getWrongSentences().length}개 중 ${batch.length}문장</p>`
     : `<h2>${selectedGroup}그룹 문제</h2>`;
   if (batch.length === 0) {
     html += studyMode === "wrong"
@@ -273,13 +273,12 @@ function renderQuestions() {
 function renderAnswers() {
   if (busy || pendingReviews || !batch.length) return;
   currentView = "answers";
-  let html = studyMode === "wrong" ? `<h2>답 · ${wrongFilterLabel()}</h2>` : '<h2>답</h2>';
+  let html = '<h2>답</h2>';
   html += '<p class="small">각 문장을 채점한 뒤 세트를 종료해 주세요.</p>';
   batch.forEach((item, i) => {
     html += `<div class="box">
       <div class="sentence">${escapeHtml(item.korean)}</div>
       <div class="sentence" lang="ja">정답: ${escapeHtml(item.japanese)}</div>
-      <div class="wrong">누적 오답: ${item.wrongCount}회</div>
       <button id="correct${i}" onclick="mark(${i},true)" aria-label="${i + 1}번 정답" aria-pressed="${results[i] === true}">⭕</button>
       <button id="wrong${i}" onclick="mark(${i},false)" aria-label="${i + 1}번 오답" aria-pressed="${results[i] === false}">❌</button>
       <span id="m${i}">${results[i] === null ? "미채점" : results[i] ? "⭕" : "❌"}</span>
