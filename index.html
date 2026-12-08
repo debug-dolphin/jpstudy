@@ -20,6 +20,7 @@ textarea { box-sizing: border-box; width: 90%; height: 120px; font-size: 18px; }
 .filter-box h3 { margin: 0 0 10px; font-size: 20px; }
 .filter-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .filter-controls label { font-size: 18px; }
+.filter-controls select { padding: 10px; font-size: 18px; }
 .filter-controls input { box-sizing: border-box; width: 80px; margin: 0 4px; padding: 10px; font-size: 18px; }
 .filter-box .small { margin: 8px 0 0; }
 </style>
@@ -31,7 +32,8 @@ textarea { box-sizing: border-box; width: 90%; height: 120px; font-size: 18px; }
 <section class="filter-box" aria-labelledby="wrongFilterTitle">
   <h3 id="wrongFilterTitle">오답 모아보기</h3>
   <div class="filter-controls">
-    <label for="wrongThreshold">누적 오답 <input id="wrongThreshold" type="number" min="1" step="1" inputmode="numeric" value="3" onkeydown="if(event.key==='Enter'){event.preventDefault();showWrongList();}">회 이상</label>
+    <label for="wrongThreshold">누적 오답 <input id="wrongThreshold" type="number" min="0" step="1" inputmode="numeric" value="3" onkeydown="if(event.key==='Enter'){event.preventDefault();showWrongList();}">회</label>
+    <select id="wrongComparison" aria-label="오답 횟수 비교 조건"><option value="gte">이상</option><option value="lte">이하</option></select>
     <button id="wrongListButton" onclick="showWrongList()">모아보기</button>
     <button id="groupModeButton" onclick="setGroup(selectedGroup)" hidden>그룹 학습으로</button>
   </div>
@@ -71,7 +73,8 @@ let batchSize = 5;
 let selectedGroup = 1;
 let studyMode = "group";
 let currentView = "questions";
-let minWrongCount = 3;
+let wrongCountThreshold = 3;
+let wrongComparison = "gte";
 let busy = false;
 let pendingReviews = null;
 let pendingAdds = null;
@@ -95,7 +98,7 @@ function message(text, error = false) {
 }
 
 function refreshControls() {
-  document.querySelectorAll("button, textarea, input").forEach(element => {
+  document.querySelectorAll("button, textarea, input, select").forEach(element => {
     let disabled = busy;
     if (pendingReviews && element.id !== "finishButton" && element.id !== "reloadButton") disabled = true;
     if (pendingAdds && element.id !== "addButton") disabled = true;
@@ -186,19 +189,26 @@ function setBatch(size) {
   startBatch();
 }
 
+function wrongFilterLabel() {
+  return "누적 오답 " + wrongCountThreshold + "회 " + (wrongComparison === "lte" ? "이하" : "이상");
+}
+
 function getWrongSentences() {
-  return sentences.filter(item => item.wrongCount >= minWrongCount)
-    .sort((a, b) => b.wrongCount - a.wrongCount);
+  const isUpperLimit = wrongComparison === "lte";
+  return sentences.filter(item => isUpperLimit ? item.wrongCount <= wrongCountThreshold : item.wrongCount >= wrongCountThreshold)
+    .sort((a, b) => isUpperLimit ? a.wrongCount - b.wrongCount : b.wrongCount - a.wrongCount);
 }
 
 function showWrongList() {
   if (busy || pendingReviews || pendingAdds) return;
-  const value = Number(document.getElementById("wrongThreshold").value);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    message("오답 기준은 1 이상의 정수로 입력해 주세요. 예: 3", true);
+  const rawValue = document.getElementById("wrongThreshold").value.trim();
+  const value = Number(rawValue);
+  if (rawValue === "" || !Number.isSafeInteger(value) || value < 0) {
+    message("오답 기준은 0 이상의 정수로 입력해 주세요. 예: 3", true);
     return;
   }
-  minWrongCount = value;
+  wrongCountThreshold = value;
+  wrongComparison = document.getElementById("wrongComparison").value === "lte" ? "lte" : "gte";
   studyMode = "wrong";
   batch = [];
   results = [];
@@ -209,10 +219,10 @@ function showWrongList() {
 function renderWrongList() {
   currentView = "wrongList";
   const items = getWrongSentences();
-  let html = `<h2>누적 오답 ${minWrongCount}회 이상</h2>`;
-  html += `<p class="small">모든 그룹 · ${items.length}문장 · 오답이 많은 순서</p>`;
+  let html = `<h2>${wrongFilterLabel()}</h2>`;
+  html += `<p class="small">모든 그룹 · ${items.length}문장 · 오답이 ${wrongComparison === "lte" ? "적은" : "많은"} 순서</p>`;
   if (items.length === 0) {
-    html += '<p class="small">조건에 맞는 문장이 없어요. 위에서 기준 횟수를 낮춰 다시 모아보세요.</p>';
+    html += '<p class="small">조건에 맞는 문장이 없어요. 위에서 기준 횟수 또는 이상/이하 조건을 바꿔 다시 모아보세요.</p>';
   } else {
     html += '<button id="wrongStudyButton" onclick="startWrongStudy()">이 문장들 학습하기</button>';
     items.forEach((item, i) => {
@@ -245,11 +255,11 @@ function startBatch() {
 function renderQuestions() {
   currentView = "questions";
   let html = studyMode === "wrong"
-    ? `<h2>누적 오답 ${minWrongCount}회 이상 학습</h2><p class="small">모든 그룹 · 해당 문장 ${getWrongSentences().length}개 중 ${batch.length}문장</p>`
+    ? `<h2>${wrongFilterLabel()} 학습</h2><p class="small">모든 그룹 · 해당 문장 ${getWrongSentences().length}개 중 ${batch.length}문장</p>`
     : `<h2>${selectedGroup}그룹 문제</h2>`;
   if (batch.length === 0) {
     html += studyMode === "wrong"
-      ? '<p class="small">조건에 맞는 문장이 없어요. 위에서 기준 횟수를 낮춰 다시 모아보세요.</p>'
+      ? '<p class="small">조건에 맞는 문장이 없어요. 위에서 기준 횟수 또는 이상/이하 조건을 바꿔 다시 모아보세요.</p>'
       : '<p class="small">이 그룹에는 문장이 없어요. 다른 그룹을 고르거나 문장을 추가해 주세요.</p>';
   } else {
     batch.forEach((item, i) => {
@@ -263,7 +273,7 @@ function renderQuestions() {
 function renderAnswers() {
   if (busy || pendingReviews || !batch.length) return;
   currentView = "answers";
-  let html = studyMode === "wrong" ? `<h2>답 · 누적 오답 ${minWrongCount}회 이상</h2>` : '<h2>답</h2>';
+  let html = studyMode === "wrong" ? `<h2>답 · ${wrongFilterLabel()}</h2>` : '<h2>답</h2>';
   html += '<p class="small">각 문장을 채점한 뒤 세트를 종료해 주세요.</p>';
   batch.forEach((item, i) => {
     html += `<div class="box">
