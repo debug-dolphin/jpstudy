@@ -1,0 +1,18 @@
+{
+  "id": "/jpstudy/",
+  "name": "일본어 그룹 학습기",
+  "short_name": "일본어 학습",
+  "start_url": "/jpstudy/",
+  "scope": "/jpstudy/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/jpstudy/notebook-icon-v2.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
